@@ -22,6 +22,7 @@ Options:
   -p, --port <n>    Port to serve on (default 4545)
   --hours <n>       Show sessions active in the last n hours (default 24)
   --omp-dir <path>  OMP sessions root (or a direct --session-dir directory)
+  --multica-only    Show only sessions belonging to local Multica workspaces
   --no-open         Don't open the browser
   --private         Hide prompts, replies and titles; show status only
   --json            Print one snapshot as JSON and exit
@@ -57,7 +58,7 @@ For multiple local instances, WMAD_MAGPIE_SOURCES is a JSON array
 of {url, key} objects, used instead of the single-source variables.`;
 
 function parseArgs(argv) {
-  const o = { port: 4545, hours: 24, open: true, privacy: false, json: false, demo: false, stop: false, scenes: false, scene: null, removeScene: null, update: false };
+  const o = { port: 4545, hours: 24, open: true, privacy: false, json: false, demo: false, stop: false, scenes: false, scene: null, removeScene: null, update: false, multicaOnly: process.env.WMAD_MULTICA_ONLY === '1' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') { console.log(HELP); process.exit(0); }
@@ -71,6 +72,7 @@ function parseArgs(argv) {
       o.ompDir = argv[++i];
     }
     else if (a.startsWith('--omp-dir=')) o.ompDir = a.slice(10);
+    else if (a === '--multica-only') o.multicaOnly = true;
     else if (a === '--no-open') o.open = false;
     else if (a === '--private') o.privacy = true;
     else if (a === '--json') o.json = true;
@@ -208,7 +210,7 @@ async function main() {
   }
 
   if (o.json) {
-    const w = new Watcher({ hours: o.hours, ompDir: o.ompDir });
+    const w = new Watcher({ hours: o.hours, ompDir: o.ompDir, multicaOnly: o.multicaOnly });
     w.tick();
     w.lastScan = 0;
     w.tick();
@@ -231,7 +233,7 @@ async function main() {
     return;
   }
 
-  const watcher = (o.demo ? new DemoWatcher() : new Watcher({ hours: o.hours, ompDir: o.ompDir })).start();
+  const watcher = (o.demo ? new DemoWatcher() : new Watcher({ hours: o.hours, ompDir: o.ompDir, multicaOnly: o.multicaOnly })).start();
   if (!o.demo) {
     const missing = external.notice();
     if (missing) console.error(missing);

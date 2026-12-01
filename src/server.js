@@ -19,6 +19,7 @@ const MOUNTS = { '/assets/': path.join(__dirname, '..', 'assets') };
 const scenes = require('./scenes');
 const updater = require('./update');
 const { ompResumeCommand } = require('./omp');
+const { multicaProjectName } = require('./multica');
 const { dayKey } = require('./parsers');
 
 function serveFile(res, root, rel) {
@@ -49,16 +50,18 @@ function view(s, now, { privacy }) {
   const stuckAfter = status === 'tool' ? 10 * 60_000 : status === 'thinking' ? 8 * 60_000 : Infinity;
   const stuck = quiet > stuckAfter ? Math.floor(quiet / 60_000) : 0;
 
+  const multicaWorkspace = s.multica ? (multicaProjectName(s.cwd) || null) : null;
   const out = {
     key: `${s.agent}:${s.id}`,
     agent: s.agent,
     ...(s.source === 'magpie' ? { source: s.source, agentName: s.agentName } : {}),
+    ...(s.multica ? { multica: true, multicaWorkspace, multicaAgent: s.multicaAgent || null, multicaIssue: s.multicaIssue || null } : {}),
     id: s.id,
     sessionId: s.sessionId || null,
     parentId: s.parentId,
     subagent: s.subagent,
     cwd: s.cwd,
-    project: s.cwd ? `${s.agent === 'copilot' ? 'workspace-' : ''}${path.basename(s.cwd)}` : null,
+    project: s.cwd ? (multicaProjectName(s.cwd) || `${s.agent === 'copilot' ? 'workspace-' : ''}${path.basename(s.cwd)}`) : null,
     title: s.title,
     model: s.model,
     status,
@@ -80,6 +83,7 @@ function view(s, now, { privacy }) {
   }
   if (privacy) {
     out.prompt = out.reply = out.title = null;
+    if (out.multica) out.multicaIssue = null;
     if (out.activity) out.activity = out.activity.split(/[:\s]/)[0];
   }
   return out;

@@ -15,6 +15,7 @@ const { Magpie } = require('./magpie');
 const { clientFiles, metadata, applyKimi, applyDsh, applyGrok, readDsh } = require('./clients');
 const external = require('./external');
 const { ompDirs, piDirs } = require('./omp');
+const { multicaCodexFiles, MulticaIndex, enrichSession } = require('./multica');
 const hook = require('./hook');
 const { transcript } = require('./transcript');
 
@@ -228,7 +229,8 @@ function sameOMPPath(s, a, b) {
 }
 
 class Watcher extends EventEmitter {
-  constructor({ hours = 24, interval = 1000, ompDir, magpieSources = process.env.WMAD_MAGPIE_SOURCES,
+  constructor({ hours = 24, interval = 1000, ompDir, multicaOnly = process.env.WMAD_MULTICA_ONLY === '1',
+    magpieSources = process.env.WMAD_MAGPIE_SOURCES,
     magpieUrl = process.env.WMAD_MAGPIE_URL, magpieKey = process.env.WMAD_MAGPIE_KEY } = {}) {
     super();
     this.windowMs = hours * 3600 * 1000;
@@ -256,6 +258,8 @@ class Watcher extends EventEmitter {
       return source;
     });
     this.ompDir = ompDir;
+    this.multicaOnly = Boolean(multicaOnly);
+    this.multica = new MulticaIndex();
     this.ompParentIds = new Map(); // parent log -> { mtime, size, id }
     this.waiting = new Map(); // Claude session ID -> { at, message } from the optional hook
     this.antigravityWorkspaces = new Map();
@@ -358,6 +362,7 @@ class Watcher extends EventEmitter {
     if (this.loadWaiting(since)) changed = true;
     if (this.loadGeminiProjects()) changed = true;
     if (this.loadAntigravityHistory()) changed = true;
+    if (this.multica.refresh({ home, env: process.env })) changed = true;
 
     // Directory walk every 5s; stat known files every tick.
     if (now - this.lastScan > 5000) {
@@ -365,7 +370,12 @@ class Watcher extends EventEmitter {
       const ompRoots = ompDirs(this.ompDir, process.env, home, process.platform);
       // PI_CODING_AGENT_DIR can point both at one directory; its logs stay OMP's then.
       const piRoots = piDirs(process.env, home).filter((r) => !ompRoots.some((o) => path.resolve(o.dir) === path.resolve(r.dir)));
-      this.candidates = [...claudeFiles(), ...codexFiles(since), ...geminiFiles(), ...copilotFiles(),
+      const codexList = codexFiles(since);
+      const codexSeen = new Set(codexList.map((c) => c.file));
+      for (const c of multicaCodexFiles(since, { home, env: process.env })) {
+        if (!codexSeen.has(c.file)) { codexSeen.add(c.file); codexList.push(c); }
+      }
+      this.candidates = [...claudeFiles(), ...codexList, ...geminiFiles(), ...copilotFiles(),
         ...clientFiles(CLIENT_DIRS, since), ...ompFiles(since, ompRoots), ...ompFiles(since, piRoots, 'pi'),
         ...antigravityFiles(since)];
       // These have no file to tail, so they refresh with the walk.
@@ -458,6 +468,7 @@ class Watcher extends EventEmitter {
   open(c, st) {
     const session = newSession(c.agent, c.id, c.file);
     if (c.sessionId) session.sessionId = c.sessionId;
+    if (c.multicaTaskDir) session.multicaTaskDir = c.multicaTaskDir;
     if (c.parentId) { session.parentId = c.parentId; session.subagent = true; }
     session.mtime = st.mtimeMs;
     if (c.agent === 'gemini') session.geminiProject = c.project;
@@ -665,7 +676,24 @@ class Watcher extends EventEmitter {
       }
     }
     out.push(...this.external);
-    if (!this.magpies.length) return out;
+    for (let i = 0; i < out.length; i++) out[i] = enrichSession(out[i], this.multica);
+    // Propagate Multica membership to subagents whose parent session belongs to Multica.
+    const multicaById = new Map();
+    for (const s of out) {
+      if (!s.multica) continue;
+      if (s.id) multicaById.set(s.id, s);
+      if (s.sessionId) multicaById.set(s.sessionId, s);
+    }
+    if (multicaById.size) {
+      for (let i = 0; i < out.length; i++) {
+        const s = out[i];
+        if (s.multica || !s.parentId) continue;
+        const parent = multicaById.get(s.parentId);
+        if (parent) out[i] = { ...s, multica: true, cwd: s.cwd || parent.cwd };
+      }
+    }
+    const finalize = (list) => (this.multicaOnly ? list.filter((s) => s.multica) : list);
+    if (!this.magpies.length) return finalize(out);
     const remote = new Map();
     // Magpie's native records carry richer metadata than gateway projections.
     // Prefer those, then the newest record; any healthy in-flight call counts.
@@ -694,7 +722,7 @@ class Watcher extends EventEmitter {
       return other ? { ...s, title: s.title || other.title, cwd: s.cwd || other.cwd, model: s.model || other.model,
         parentId: s.parentId || other.parentId, subagent: s.subagent || other.subagent } : s;
     });
-    return merged.concat([...remote.values()]);
+    return finalize(merged.concat([...remote.values()]));
   }
 }
 

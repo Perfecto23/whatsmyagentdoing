@@ -238,7 +238,10 @@
   .srow { width: 100%; display: grid; grid-template-columns: 18px 1fr auto; gap: 2px 9px; align-items: center; text-align: left; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
   .srow:hover, .srow:focus-visible { background: color-mix(in srgb, var(--ink) 6%, transparent); outline: none; }
   .srow .agent-logo { width: 16px; height: 16px; margin: 0; }
-  .srow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+  .srow .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13.5px; font-weight: 600; }
+  .srow .nm-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-tag { flex: none; display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 1.45; letter-spacing: .01em; background: color-mix(in srgb, var(--ws, var(--tool)) 14%, transparent); color: var(--ws, var(--tool)); border: 1px solid color-mix(in srgb, var(--ws, var(--tool)) 28%, transparent); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .issue-tag { flex: none; padding: 0 5px; border-radius: 5px; font-size: 11px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
   .srow .tm { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
   .srow .st { grid-column: 2 / 4; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
   .srow .st i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--s); }
@@ -567,6 +570,27 @@ let popout = null;
 
 const ACTIVE = new Set(['thinking', 'tool', 'typing']);
 const AGENT_NAME = Object.fromEntries(Object.entries(OFFICE_AGENT_BADGES).map(([agent, badge]) => [agent, badge.label]));
+const WS_COLORS = ['#2563eb', '#d97706', '#059669', '#7c3aed', '#db2777', '#0891b2'];
+function wsColor(ws) {
+  let h = 0;
+  for (let i = 0; i < ws.length; i++) h = (h * 31 + ws.charCodeAt(i)) >>> 0;
+  return WS_COLORS[h % WS_COLORS.length];
+}
+function shortMulticaAgent(name) {
+  if (!name) return '';
+  return String(name).split(/\s+[-–—]\s+/)[0].trim() || name;
+}
+function sessionPrimary(s) {
+  if (s.multica) return s.multicaAgent || s.multicaIssue || s.multicaWorkspace || s.project || AGENT_NAME[s.agent] || s.agent;
+  return s.project || AGENT_NAME[s.agent] || s.agent;
+}
+function wsBadge(s) {
+  const ws = s.multica && s.multicaWorkspace;
+  return ws ? `<span class="ws-tag" style="--ws:${wsColor(ws)}" title="${esc(ws)}">${esc(ws)}</span>` : '';
+}
+function issueBadge(s) {
+  return s.multica && s.multicaIssue ? `<span class="issue-tag">${esc(s.multicaIssue)}</span>` : '';
+}
 const GROUPS = [
   { key: 'needsYou', match: (s) => s === 'waiting' || s === 'error' },
   { key: 'working', match: (s) => ACTIVE.has(s) },
@@ -662,8 +686,8 @@ function renderToday() {
 }
 
 function card(s, now) {
-  const project = s.project || (s.cwd ? s.cwd : '—');
-  const title = s.title && s.title !== project ? `<div class="title" title="${esc(s.title)}">${esc(s.title)}</div>` : '';
+  const project = s.multica ? sessionPrimary(s) : (s.project || (s.cwd ? s.cwd : '—'));
+  const title = s.title && s.title !== project && !s.multica ? `<div class="title" title="${esc(s.title)}">${esc(s.title)}</div>` : '';
   const act = s.activity ? `<span class="act" title="${esc(s.activity)}">${esc(s.activity)}</span>` : '';
   const showText = !s.subagent || ACTIVE.has(s.status);
   const q = showText && s.prompt ? `<div class="q" title="${esc(s.prompt)}">${esc(s.prompt)}</div>` : '';
@@ -677,6 +701,7 @@ function card(s, now) {
     <div class="top">
       <span class="agent ${esc(s.agent)}">${agentLogo(s.agent)}${esc(s.agentName || AGENT_NAME[s.agent] || s.agent)}</span>
       <span class="project" title="${esc(s.cwd)}">${esc(project)}</span>
+      ${wsBadge(s)}${issueBadge(s)}
       <span class="time" data-time="${esc(s.key)}">${esc(timeLabel(s, now))}</span>
     </div>
     ${title}
@@ -932,8 +957,18 @@ function hideTip() { tipKey = null; tipPinned = false; tip.style.display = 'none
 const officeOpts = {
   compact: PIP,
   onFrame: (renderer) => popout?.drawPreview(renderer),
-  label: (s) => (s.agent === 'omp' && s.subagent && s.title) || s.project || AGENT_NAME[s.agent] || s.agent,
-  subLabel: (s) => (s.title && s.title !== officeOpts.label(s) && (state.showTitle === 'all' || (state.showTitle === 'needs' && (s.status === 'waiting' || s.status === 'error'))) ? s.title : ''),
+  label: (s) => {
+    if (s.multica) return shortMulticaAgent(s.multicaAgent) || s.multicaIssue || s.multicaWorkspace || s.project || AGENT_NAME[s.agent] || s.agent;
+    return (s.agent === 'omp' && s.subagent && s.title) || s.project || AGENT_NAME[s.agent] || s.agent;
+  },
+  subLabel: (s) => {
+    if (s.multica) {
+      if (state.showTitle === 'off') return '';
+      const meta = [s.multicaWorkspace, s.multicaIssue].filter(Boolean).join(' · ');
+      return meta && meta !== officeOpts.label(s) ? meta : '';
+    }
+    return (s.title && s.title !== officeOpts.label(s) && (state.showTitle === 'all' || (state.showTitle === 'needs' && (s.status === 'waiting' || s.status === 'error'))) ? s.title : '');
+  },
   onHover(s, at, click) {
     // In full screen a click opens the agent in the side panel instead of pinning a card.
     if (click && state.full && s) { hideTip(); openDetail(s.key); return; }
@@ -1231,11 +1266,11 @@ function renderSide() {
     const items = list.filter((s) => g.match(s.status));
     if (!items.length) return '';
     return `<div class="side-group">${esc(L[g.key])} · ${items.length}</div>` + items.map((s, i) => {
-      const act = s.stuck ? L.stuck(s.stuck) : s.activity || (s.status === 'done' && s.reply) || s.title || '';
+      const act = s.stuck ? L.stuck(s.stuck) : s.activity || (s.status === 'done' && s.reply) || (!s.multica && s.title) || '';
       return `<button class="srow${s.subagent ? ' sub' : ''}" data-key="${esc(s.key)}" style="--s:${statusColor(s.status)};--i:${Math.min(i + (g.key === 'working' ? 3 : g.key === 'finished' ? 8 : 0), 14)}">
-        ${agentLogo(s.agent) || '<span></span>'}<span class="nm">${esc(s.project || AGENT_NAME[s.agent] || s.agent)}</span>
+        ${agentLogo(s.agent) || '<span></span>'}<span class="nm"><span class="nm-text" title="${esc(sessionPrimary(s))}">${esc(sessionPrimary(s))}</span>${wsBadge(s)}</span>
         <span class="tm" data-time="${esc(s.key)}"></span>
-        <span class="st"><i></i><b>${esc(L[s.status] || s.status)}</b>${act ? `<span>${esc(act)}</span>` : ''}</span></button>`;
+        <span class="st"><i></i><b>${esc(L[s.status] || s.status)}</b>${issueBadge(s)}${act ? `<span>${esc(act)}</span>` : ''}</span></button>`;
     }).join('');
   }).join('');
   const box = document.getElementById('sideRows');
@@ -1276,7 +1311,7 @@ function renderDetail(scrollDown) {
   const s = state.data.sessions.find((x) => x.key === sel);
   if (!s) { closeDetail(); return; }
   const now = Date.now() - state.skew;
-  document.getElementById('detailTitle').innerHTML = `${agentLogo(s.agent)}${esc(s.project || AGENT_NAME[s.agent] || s.agent)}`;
+  document.getElementById('detailTitle').innerHTML = `${agentLogo(s.agent)}<span class="nm-text">${esc(sessionPrimary(s))}</span>${wsBadge(s)}`;
   // Fetch again whenever the agent logged something new.
   if (convo.at !== s.lastEventAt && !convo.busy) loadConvo(s);
   const body = document.getElementById('detailBody');
@@ -1292,6 +1327,8 @@ function renderDetail(scrollDown) {
     ${s.title && s.title !== s.project ? `<div class="dtitle">${esc(s.title)}</div>` : ''}
     <div class="dstatus" style="--s:${statusColor(s.status)}"><i></i><b>${esc(L[s.status] || s.status)}</b>${s.activity ? `<span class="act">${esc(s.activity)}</span>` : ''}${s.stuck ? `<span class="stuck">${esc(L.stuck(s.stuck))}</span>` : ''}</div>
     <dl class="dmeta">
+      ${s.multicaWorkspace ? `<dt>Workspace</dt><dd>${esc(s.multicaWorkspace)}</dd>` : ''}
+      ${s.multicaIssue ? `<dt>Issue</dt><dd class="mono">${esc(s.multicaIssue)}</dd>` : ''}
       <dt>${esc(L.modelL)}</dt><dd>${esc(s.model || '—')}${s.subagent ? ` · ${esc(L.sub)}` : ''}</dd>
       <dt>${esc(L.folderL)}</dt><dd class="mono" title="${esc(s.cwd || '')}">${esc(s.cwd || '—')}</dd>
       <dt>${esc(L.today)}</dt><dd>${s.today ? `${s.today.turns} ${esc(L.turnsL)} · ${fmtTokens(s.today.tokens)} ${esc(L.tokensL)}` : '—'}</dd>
